@@ -1,4 +1,4 @@
-/* global $, jQuery, chrome */
+/* global $, jQuery, chrome, document, module */
 // Escape untrusted chat content before it is inserted as HTML.
 function escapeHtml(str) {
   return String(str)
@@ -25,11 +25,55 @@ var my_id = "";
 var highmonVisible = true;
 var debugmode = false;
 
-// Chat text is matched with /[A-Z0-9]{7}/. PagerDuty incident IDs are that
-// uppercase alphanumeric shape.
-var PAGERDUTY_INCIDENT_ID = /^[A-Z0-9]{7}$/;
+// PagerDuty incident IDs are uppercase alphanumeric. Legacy IDs are 7
+// characters (for example PT4KHLK). IDs issued since October 2021 are 14
+// (for example Q02JTSNZWHSEKV) and may start with P, Q, or R. 7-20 accepts
+// both lengths without assuming a prefix, and still rejects path characters.
+var PAGERDUTY_INCIDENT_ID = /^[A-Z0-9]{7,20}$/;
+var PAGERDUTY_INCIDENT_TOKEN = "\\b[A-Z0-9]{7,20}\\b";
+var PAGERDUTY_TRIGGERED_MESSAGE =
+  PAGERDUTY_INCIDENT_TOKEN + " \\*\\*\\[.*?TRIGGERED\\]\\*\\*";
+var PAGERDUTY_HIGHLIGHT_PATTERN = PAGERDUTY_INCIDENT_TOKEN + " **TRIGGERED**";
+var PAGERDUTY_HIGHLIGHT_PATTERN_LEGACY = "[A-Z0-9]{7} **TRIGGERED**";
 // Mattermost user and channel IDs, same shape as the team id below.
 var MATTERMOST_ID = /^[a-z0-9]{26}$/;
+
+function isPagerDutyIncidentId(id) {
+  return typeof id === "string" && PAGERDUTY_INCIDENT_ID.test(id);
+}
+
+function extractPagerDutyIncidentIds(message) {
+  var ids = [];
+  if (typeof message !== "string") {
+    return ids;
+  }
+  var matches = message.match(new RegExp(PAGERDUTY_TRIGGERED_MESSAGE, "gi"));
+  if (matches == null) {
+    return ids;
+  }
+  for (var i = 0; i < matches.length; i++) {
+    var incidentId = matches[i].split(/\s+/)[0];
+    if (isPagerDutyIncidentId(incidentId)) {
+      ids.push(incidentId);
+    }
+  }
+  return ids;
+}
+
+function upgradePagerDutyHighlight(soundboard) {
+  var upgraded = {};
+  for (var key in soundboard) {
+    if (!Object.prototype.hasOwnProperty.call(soundboard, key)) {
+      continue;
+    }
+    var nextKey =
+      key === PAGERDUTY_HIGHLIGHT_PATTERN_LEGACY
+        ? PAGERDUTY_HIGHLIGHT_PATTERN
+        : key;
+    upgraded[nextKey] = soundboard[key];
+  }
+  return upgraded;
+}
 
 function debug(msg, override = false) {
   if (debugmode || override) {
@@ -194,60 +238,52 @@ function addHighlight(eventData, historical) {
       historical == false
     ) {
       debug("=====================================");
-      var matches = post["message"]
-        .trim()
-        .match(/[A-Z0-9]{7} \*\*\[.*?TRIGGERED\]\*\*/gi);
-      debug(matches);
-      if (matches != null) {
-        for (var t = 0; t < matches.length; t++) {
-          debug(matches[t]);
-          const parts = matches[t].split(/\s+/);
-          debug(parts);
-          const incidentId = parts[0];
-          if (!PAGERDUTY_INCIDENT_ID.test(incidentId)) {
-            debug("Skipping invalid PagerDuty incident id: " + incidentId);
-            continue;
-          }
-          const pagerDutyHeaders = {
-            Accept: "application/vnd.pagerduty+json;version=2",
-            Authorization:
-              "Token token=" +
-              window.localStorage.getItem("pagerDutyKey").trim(),
-            "Content-Type": "application/json",
-          };
-          $.ajax({
-            type: "PUT",
-            url: "https://api.pagerduty.com/incidents",
-            data: JSON.stringify({
-              incidents: [
-                {
-                  id: incidentId,
-                  type: "incident_reference",
-                  status: "acknowledged",
-                },
-              ],
-            }),
-            headers: pagerDutyHeaders,
-            success: function (data) {
-              debug(data);
-            },
-            dataType: "json",
-          });
-
-          $.ajax({
-            type: "POST",
-            url:
-              "https://api.pagerduty.com/incidents/" +
-              encodeURIComponent(incidentId) +
-              "/snooze",
-            data: JSON.stringify({ duration: 14400 }),
-            headers: pagerDutyHeaders,
-            success: function (data) {
-              debug(data);
-            },
-            dataType: "json",
-          });
+      var incidentIds = extractPagerDutyIncidentIds(post["message"]);
+      debug(incidentIds);
+      for (var t = 0; t < incidentIds.length; t++) {
+        const incidentId = incidentIds[t];
+        if (!isPagerDutyIncidentId(incidentId)) {
+          debug("Skipping invalid PagerDuty incident id: " + incidentId);
+          continue;
         }
+        const pagerDutyHeaders = {
+          Accept: "application/vnd.pagerduty+json;version=2",
+          Authorization:
+            "Token token=" + window.localStorage.getItem("pagerDutyKey").trim(),
+          "Content-Type": "application/json",
+        };
+        $.ajax({
+          type: "PUT",
+          url: "https://api.pagerduty.com/incidents",
+          data: JSON.stringify({
+            incidents: [
+              {
+                id: incidentId,
+                type: "incident_reference",
+                status: "acknowledged",
+              },
+            ],
+          }),
+          headers: pagerDutyHeaders,
+          success: function (data) {
+            debug(data);
+          },
+          dataType: "json",
+        });
+
+        $.ajax({
+          type: "POST",
+          url:
+            "https://api.pagerduty.com/incidents/" +
+            encodeURIComponent(incidentId) +
+            "/snooze",
+          data: JSON.stringify({ duration: 14400 }),
+          headers: pagerDutyHeaders,
+          success: function (data) {
+            debug(data);
+          },
+          dataType: "json",
+        });
       }
     }
   } else {
@@ -401,7 +437,7 @@ function prepareHighLightMonitor() {
 
   var soundboard = {
     // highlight, audio file, business hours
-    "[A-Z0-9]{7} **TRIGGERED**": ["fart6.mp3", true],
+    [PAGERDUTY_HIGHLIGHT_PATTERN]: ["fart6.mp3", true],
     dmzoneill: ["fart8.mp3", true],
     bsv: ["fart6.mp3", true],
     bsavg: ["fart5.mp3", true],
@@ -418,6 +454,15 @@ function prepareHighLightMonitor() {
 
   if (window.localStorage.getItem("soundboard") != null) {
     soundboard = JSON.parse(window.localStorage.getItem("soundboard"));
+    if (
+      Object.prototype.hasOwnProperty.call(
+        soundboard,
+        PAGERDUTY_HIGHLIGHT_PATTERN_LEGACY,
+      )
+    ) {
+      soundboard = upgradePagerDutyHighlight(soundboard);
+      window.localStorage.setItem("soundboard", JSON.stringify(soundboard));
+    }
   } else {
     window.localStorage.setItem("soundboard", JSON.stringify(soundboard));
   }
@@ -854,29 +899,40 @@ function setup() {
   });
 }
 
-$(document).ready(function () {
-  var m = $("meta[name=application-name]");
-  var applicationname = m.attr("content");
-  if (applicationname == "Mattermost") {
-    try {
-      highlights = JSON.parse(window.localStorage.getItem("highlights"));
-      if (highlights == null) {
+if (typeof document !== "undefined") {
+  $(document).ready(function () {
+    var m = $("meta[name=application-name]");
+    var applicationname = m.attr("content");
+    if (applicationname == "Mattermost") {
+      try {
+        highlights = JSON.parse(window.localStorage.getItem("highlights"));
+        if (highlights == null) {
+          highlights = [];
+        }
+      } catch {
         highlights = [];
       }
-    } catch {
-      highlights = [];
-    }
 
-    waitForEl("#app-content", function () {
-      $.ajax({
-        type: "GET",
-        url: "https://chat.canonical.com/api/v4/users/me",
-        success: function (data) {
-          my_id = data.id;
-          setup();
-        },
-        dataType: "json",
+      waitForEl("#app-content", function () {
+        $.ajax({
+          type: "GET",
+          url: "https://chat.canonical.com/api/v4/users/me",
+          success: function (data) {
+            my_id = data.id;
+            setup();
+          },
+          dataType: "json",
+        });
       });
-    });
-  }
-});
+    }
+  });
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    isPagerDutyIncidentId: isPagerDutyIncidentId,
+    extractPagerDutyIncidentIds: extractPagerDutyIncidentIds,
+    PAGERDUTY_INCIDENT_ID: PAGERDUTY_INCIDENT_ID,
+    PAGERDUTY_HIGHLIGHT_PATTERN: PAGERDUTY_HIGHLIGHT_PATTERN,
+  };
+}
