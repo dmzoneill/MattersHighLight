@@ -12,7 +12,7 @@ function escapeHtml(str) {
 // A chat line can carry an http(s) link next to a soundboard key. Open that
 // link only after the URL parser accepts it: scheme must be exactly http or
 // https, and the URL must not embed a username or password. Other schemes
-// (javascript:, data:) and unparseable text produce null.
+// (javascript:, data:) and unparsable text produce null.
 function safeExternalUrl(raw) {
   var parsed;
   try {
