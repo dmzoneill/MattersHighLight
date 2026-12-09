@@ -9,6 +9,26 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+// A chat line can carry an http(s) link next to a soundboard key. Open that
+// link only after the URL parser accepts it: scheme must be exactly http or
+// https, and the URL must not embed a username or password. Other schemes
+// (javascript:, data:) and unparseable text produce null.
+function safeExternalUrl(raw) {
+  var parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return null;
+  }
+  return parsed.href;
+}
+
 // this is the code which will be injected into a given page...
 
 var highlights = [];
@@ -220,9 +240,11 @@ function addHighlight(eventData, historical) {
         parseInt(hours) >= parseInt(window.localStorage.getItem("hour_min")) &&
         parseInt(hours) < parseInt(window.localStorage.getItem("hour_max"))
       ) {
+        var safeUrl = safeExternalUrl(theUrl);
+        if (safeUrl == null) return;
         // prevent duplicate openings
-        debug("opening: " + theUrl);
-        window.open(theUrl, "_blank");
+        debug("opening: " + safeUrl);
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
       }
     });
   } else {
@@ -934,5 +956,6 @@ if (typeof module !== "undefined" && module.exports) {
     extractPagerDutyIncidentIds: extractPagerDutyIncidentIds,
     PAGERDUTY_INCIDENT_ID: PAGERDUTY_INCIDENT_ID,
     PAGERDUTY_HIGHLIGHT_PATTERN: PAGERDUTY_HIGHLIGHT_PATTERN,
+    safeExternalUrl: safeExternalUrl,
   };
 }
