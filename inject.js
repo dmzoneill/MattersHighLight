@@ -25,6 +25,12 @@ var my_id = "";
 var highmonVisible = true;
 var debugmode = false;
 
+// Chat text is matched with /[A-Z0-9]{7}/. PagerDuty incident IDs are that
+// uppercase alphanumeric shape.
+var PAGERDUTY_INCIDENT_ID = /^[A-Z0-9]{7}$/;
+// Mattermost user and channel IDs, same shape as the team id below.
+var MATTERMOST_ID = /^[a-z0-9]{26}$/;
+
 function debug(msg, override = false) {
   if (debugmode || override) {
     console.log(msg);
@@ -197,20 +203,31 @@ function addHighlight(eventData, historical) {
           debug(matches[t]);
           const parts = matches[t].split(/\s+/);
           debug(parts);
+          const incidentId = parts[0];
+          if (!PAGERDUTY_INCIDENT_ID.test(incidentId)) {
+            debug("Skipping invalid PagerDuty incident id: " + incidentId);
+            continue;
+          }
+          const pagerDutyHeaders = {
+            Accept: "application/vnd.pagerduty+json;version=2",
+            Authorization:
+              "Token token=" +
+              window.localStorage.getItem("pagerDutyKey").trim(),
+            "Content-Type": "application/json",
+          };
           $.ajax({
             type: "PUT",
             url: "https://api.pagerduty.com/incidents",
-            data:
-              '{"incidents": [{"id": "' +
-              parts[0] +
-              '","type": "incident_reference","status": "acknowledged"}]}',
-            headers: {
-              Accept: "application/vnd.pagerduty+json;version=2",
-              Authorization:
-                "Token token=" +
-                window.localStorage.getItem("pagerDutyKey").trim(),
-              "Content-Type": "application/json",
-            },
+            data: JSON.stringify({
+              incidents: [
+                {
+                  id: incidentId,
+                  type: "incident_reference",
+                  status: "acknowledged",
+                },
+              ],
+            }),
+            headers: pagerDutyHeaders,
             success: function (data) {
               debug(data);
             },
@@ -219,15 +236,12 @@ function addHighlight(eventData, historical) {
 
           $.ajax({
             type: "POST",
-            url: "https://api.pagerduty.com/incidents/" + parts[0] + "/snooze",
-            data: "{ 'duration': 14400 }",
-            headers: {
-              Accept: "application/vnd.pagerduty+json;version=2",
-              Authorization:
-                "Token token=" +
-                window.localStorage.getItem("pagerDutyKey").trim(),
-              "Content-Type": "application/json",
-            },
+            url:
+              "https://api.pagerduty.com/incidents/" +
+              encodeURIComponent(incidentId) +
+              "/snooze",
+            data: JSON.stringify({ duration: 14400 }),
+            headers: pagerDutyHeaders,
             success: function (data) {
               debug(data);
             },
@@ -770,20 +784,28 @@ function joinOutageChannels() {
     url: "https://chat.canonical.com/api/v4/teams/sqmc4sz45prypmkfctwynm5yjr/channels/search",
     data: '{"term":"outage"}',
     success: function (data) {
+      if (!MATTERMOST_ID.test(my_id)) {
+        debug("Skipping outage channel join, invalid user id: " + my_id);
+        return;
+      }
       data.forEach(function (element) {
         console.log(element);
+        const channelId = element.id;
+        if (!MATTERMOST_ID.test(channelId)) {
+          debug("Skipping invalid Mattermost channel id: " + channelId);
+          return;
+        }
         $.ajax({
           type: "POST",
           url:
             "https://chat.canonical.com/api/v4/channels/" +
-            element.id +
+            encodeURIComponent(channelId) +
             "/members",
-          data:
-            '{"user_id":"' +
-            my_id +
-            '","channel_id":"' +
-            element.id +
-            '","post_root_id":""}',
+          data: JSON.stringify({
+            user_id: my_id,
+            channel_id: channelId,
+            post_root_id: "",
+          }),
           success: function () {
             console.log("Joined " + element.display_name);
           },
