@@ -1,4 +1,4 @@
-/* global $, jQuery, chrome, document, module */
+/* global $, jQuery, chrome */
 // Escape untrusted chat content before it is inserted as HTML.
 function escapeHtml(str) {
   return String(str)
